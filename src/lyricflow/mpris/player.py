@@ -29,6 +29,7 @@ class Track:
     url: str = ""
     art: str = ""
     recording: str = ""
+    album_artist: str = ""
 
     @property
     def key(self):
@@ -42,6 +43,7 @@ def metadata(values):
         return value if isinstance(value, str) else ""
 
     artists = unwrap(values.get("xesam:artist"))
+    album_artists = unwrap(values.get("xesam:albumArtist"))
     duration = unwrap(values.get("mpris:length"))
     return Track(
         string("xesam:title"),
@@ -50,6 +52,8 @@ def metadata(values):
         duration // 1000 if type(duration) is int and duration > 0 else None,
         string("mpris:trackid"), string("xesam:url"), string("mpris:artUrl"),
         string("xesam:musicBrainzTrackID"),
+        ", ".join(a for a in album_artists if isinstance(a, str)) if isinstance(album_artists, list)
+        else string("xesam:albumArtist"),
     )
 
 

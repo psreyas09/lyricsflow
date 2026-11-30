@@ -20,24 +20,34 @@ ApplicationWindow {
     readonly property string contentView: app.preferences.contentView
     readonly property bool detailsOnly: contentView === "Song details"
     readonly property bool showArtwork: contentView !== "Song name and lyrics"
-    readonly property bool artworkOnTop: contentView === "Everything" && !floating && !wide
-                                         && height >= 780 && !!app.song.art
+    readonly property bool artworkOnTop: contentView === "Everything" && !floating && !!app.song.art
+                                         && (albumArtEffect || (!wide && height >= 780))
     readonly property string backgroundEffect: app.preferences.backgroundEffect
+    readonly property bool albumArtEffect: backgroundEffect === "Animated album art"
+    readonly property bool showingAlbumVideo: !!albumVideo.item && albumVideo.item.showingVideo
+    readonly property bool showCover: showArtwork && !showingAlbumVideo
+    readonly property bool gradientEffect: backgroundEffect === "Gradient" || (albumArtEffect && !showingAlbumVideo)
     readonly property bool audioEffect: backgroundEffect === "CAVA bars" || backgroundEffect === "Spectrum wave"
     readonly property bool audioActive: audioEffect && visible && visibility !== Window.Minimized
                                         && app.playing && app.preferences.motion && app.preferences.background > 0
     onAudioActiveChanged: app.spectrum.setActive(audioActive)
-    readonly property bool light: app.preferences.theme === "Light"
-    readonly property color ink: light ? "#241b26" : "#fff1e7"
-    readonly property color dim: light ? "#6f5d6e" : "#aa9ba9"
+    readonly property bool light: app.preferences.theme === "Light" && !albumArtEffect
+    readonly property color ink: albumArtEffect ? "#ffffff" : light ? "#241b26" : "#fff1e7"
+    readonly property color dim: albumArtEffect ? "#e8dee6" : light ? "#6f5d6e" : "#aa9ba9"
     readonly property color surface: light ? "#e7d7dd" : "#221b2a"
     readonly property color canvas: light ? "#f8ece8" : "#15121b"
     readonly property color accent: light && app.preferences.accent === "#ed9f77" ? "#9b4431" : app.preferences.accent
+    property color artworkScrim: {
+        const tone = Qt.color(app.song.artPalette[0] || canvas)
+        return Qt.rgba(0.035 + tone.r * 0.16, 0.03 + tone.g * 0.14, 0.045 + tone.b * 0.16, 1)
+    }
+    Behavior on artworkScrim { ColorAnimation { duration: app.preferences.motion ? 650 : 0 } }
     readonly property real backgroundIntensity: Math.max(0, Math.min(1, app.preferences.background))
     readonly property real bloomOpacity: Math.min(1, backgroundIntensity * (light ? 0.66 : 1.08))
     // Bound the combined opacity of the three blooms, including while their colors animate.
-    readonly property real effectOpacity: backgroundEffect === "Gradient" && app.song.artPalette.length > 0
+    readonly property real effectOpacity: gradientEffect && app.song.artPalette.length > 0
         ? 1 - (1 - bloomOpacity) * (1 - 0.67 * bloomOpacity) * (1 - 0.57 * bloomOpacity)
+        : showingAlbumVideo ? 0.42
         : audioEffect ? backgroundIntensity : 0
     readonly property real lyricEffectOpacity: Math.min(effectOpacity, 0.30)
     readonly property real lyricScrimOpacity: effectOpacity > lyricEffectOpacity
@@ -153,7 +163,8 @@ ApplicationWindow {
     Shortcut { sequence: "F11"; onActivated: window.mode(window.immersive ? "Main" : "Full screen") }
     Shortcut { sequence: "Ctrl+,"; onActivated: preferences.open() }
     Shortcut { sequence: "Ctrl+F"; enabled: !!app.song.title; onActivated: search.open() }
-    readonly property bool playbackVisible: visible && visibility !== Window.Minimized && app.playing
+    readonly property bool windowOnScreen: visible && visibility !== Window.Minimized
+    readonly property bool playbackVisible: windowOnScreen && app.playing
     readonly property bool animateLyrics: playbackVisible && lyrics.visible
                                           && (app.quality === "Word sync"
                                               || (app.preferences.motion && app.lyricGap.length === 2))
@@ -174,9 +185,46 @@ ApplicationWindow {
         coverColors: app.song.artPalette
         light: window.light
         motion: app.preferences.motion
-        drift: window.visible && window.visibility !== Window.Minimized && app.playing
-        intensity: window.backgroundEffect === "Gradient" ? window.backgroundIntensity : 0
-        softness: app.preferences.blur
+        drift: window.playbackVisible
+        intensity: !window.gradientEffect ? 0
+                   : window.backgroundIntensity * (window.albumArtEffect && !app.playing ? 0.78 : 1)
+        Behavior on intensity { NumberAnimation { duration: window.albumArtEffect && app.preferences.motion ? 500 : 0 } }
+        softness: window.albumArtEffect ? 1 : app.preferences.blur
+        driftPeriod: window.albumArtEffect ? 42000 : 22000
+        textureEdge: window.albumArtEffect ? 240 : 384
+        driftInterval: window.albumArtEffect ? 110 : 55
+    }
+
+    Loader {
+        id: albumVideo
+        objectName: "albumVideoBackground"
+        anchors.fill: parent
+        readonly property url videoSource: app.song.albumVideo || app.song.motionVideo
+        readonly property bool shouldPlay: window.playbackVisible
+        readonly property bool supportsArtworkBlur: GraphicsInfo.api !== GraphicsInfo.Software
+        readonly property bool progressiveBlur: app.preferences.progressiveArtworkBlur
+        readonly property real progressiveBlurStrength: Math.min(1, Math.max(0, app.preferences.progressiveArtworkBlurStrength))
+        active: window.windowOnScreen && window.albumArtEffect && app.preferences.motion && window.backgroundIntensity > 0
+                && !!String(videoSource)
+        source: active ? "AlbumVideo.qml" : ""
+        opacity: (0.72 + 0.28 * window.backgroundIntensity) * (app.playing ? 1 : 0.78)
+        Behavior on opacity { NumberAnimation { duration: app.preferences.motion ? 500 : 0 } }
+    }
+
+    Rectangle {
+        objectName: "albumArtworkScrim"
+        anchors.fill: parent
+        visible: window.albumArtEffect && (window.showingAlbumVideo || !!app.song.art)
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, window.showingAlbumVideo ? 0.66 : 0) }
+            GradientStop { position: 0.42; color: Qt.rgba(0, 0, 0, window.showingAlbumVideo ? 0.59 : 0) }
+            GradientStop {
+                position: 0.68
+                color: Qt.rgba(window.artworkScrim.r, window.artworkScrim.g, window.artworkScrim.b,
+                               window.showingAlbumVideo ? 0.80 : 0.18)
+            }
+            GradientStop { position: 1.0; color: window.artworkScrim }
+        }
     }
 
     Loader {
@@ -188,6 +236,14 @@ ApplicationWindow {
             tint: app.song.artPalette[0] || window.accent
             intensity: window.backgroundIntensity
         }
+    }
+
+    Rectangle {
+        objectName: "backgroundContrastScrim"
+        anchors.fill: parent
+        color: window.canvas
+        opacity: window.lyricScrimOpacity
+        visible: opacity > 0
     }
 
     ColumnLayout {
@@ -207,7 +263,7 @@ ApplicationWindow {
             }
             Artwork {
                 objectName: "floatingArtwork"
-                visible: window.floating && !window.detailsOnly && window.showArtwork && !!app.song.art
+                visible: window.floating && !window.detailsOnly && window.showCover && !!app.song.art
                 Layout.preferredWidth: 28
                 Layout.preferredHeight: 28
                 source: visible ? app.song.art : ""
@@ -285,7 +341,8 @@ ApplicationWindow {
             Column {
                 id: songPanel
                 objectName: "songPanel"
-                visible: window.detailsOnly || (window.wide && window.showArtwork)
+                visible: (window.detailsOnly && !window.showingAlbumVideo)
+                         || (window.wide && window.showArtwork && !window.albumArtEffect)
                 width: Math.min(420, parent.width * (window.detailsOnly ? 1 : 0.38))
                 x: window.detailsOnly ? (parent.width - width) / 2 : 0
                 anchors.verticalCenter: parent.verticalCenter
@@ -298,7 +355,7 @@ ApplicationWindow {
                                                songPanel.parent.height - trackTitle.height - songPanel.spacing
                                                - (trackDetails.visible ? trackDetails.height + songPanel.spacing : 0)))
                     height: width
-                    source: songPanel.visible ? app.song.art : ""
+                    source: visible ? app.song.art : ""
                     surface: window.surface
                     motion: app.preferences.motion
                 }
@@ -328,15 +385,15 @@ ApplicationWindow {
 
             GridLayout {
                 id: songHeader
-                visible: !songPanel.visible && !window.floating && !!app.song.title
+                visible: !songPanel.visible && !window.floating && !window.showingAlbumVideo && !!app.song.title
                 width: parent.width
-                columns: window.artworkOnTop ? 1 : 2
+                columns: window.albumArtEffect || window.artworkOnTop ? 1 : 2
                 columnSpacing: 12
                 rowSpacing: 12
                 Artwork {
                     objectName: "headerArtwork"
-                    readonly property real targetSize: window.artworkOnTop ? Math.min(220, songHeader.parent.height * 0.32) : 88
-                    visible: window.showArtwork && !!app.song.art
+                    readonly property real targetSize: window.artworkOnTop ? Math.min(250, songHeader.parent.height * 0.32) : 88
+                    visible: window.showCover && !!app.song.art
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredWidth: Math.min(targetSize, app.song.artEdge || targetSize)
                     Layout.preferredHeight: Layout.preferredWidth
@@ -353,7 +410,7 @@ ApplicationWindow {
                         color: window.ink
                         font.pixelSize: 24
                         font.weight: Font.DemiBold
-                        horizontalAlignment: window.artworkOnTop ? Text.AlignHCenter : Text.AlignLeft
+                        horizontalAlignment: window.albumArtEffect || window.artworkOnTop ? Text.AlignHCenter : Text.AlignLeft
                         elide: Text.ElideRight
                     }
                     Label {
@@ -361,7 +418,7 @@ ApplicationWindow {
                         visible: window.showArtwork && !!text
                         text: [app.song.artist, app.song.album].filter(Boolean).join("  ·  ")
                         color: window.dim
-                        horizontalAlignment: window.artworkOnTop ? Text.AlignHCenter : Text.AlignLeft
+                        horizontalAlignment: window.albumArtEffect || window.artworkOnTop ? Text.AlignHCenter : Text.AlignLeft
                         elide: Text.ElideRight
                     }
                 }
@@ -380,8 +437,6 @@ ApplicationWindow {
                 dim: window.dim
                 accent: window.lyricAccent
                 progressUnderline: app.preferences.wordUnderline
-                scrim: window.canvas
-                scrimOpacity: window.lyricScrimOpacity
                 mode: !app.hasTranslation && app.preferences.mode.includes("English") ? "Both" : app.preferences.mode
                 fontSize: window.floating ? app.preferences.overlayFont :
                           Math.round(app.preferences.fontSize * (window.immersive ? 1.25 : window.wide ? 1 : 0.82))
@@ -392,7 +447,7 @@ ApplicationWindow {
                 anchors.centerIn: lyrics
                 width: Math.max(1, lyrics.width - 40)
                 spacing: 13
-                visible: !window.detailsOnly && !lyrics.visible
+                visible: !window.detailsOnly && !lyrics.visible && !window.showingAlbumVideo
                 Label {
                     width: parent.width
                     text: app.song.title ? (app.status || "Lyrics unavailable") :
@@ -420,6 +475,28 @@ ApplicationWindow {
             }
         }
 
+        ColumnLayout {
+            objectName: "albumVideoTrackDetails"
+            Layout.fillWidth: true
+            visible: window.showingAlbumVideo && (!window.floating || window.detailsOnly) && !!app.song.title
+            spacing: 2
+            Label {
+                Layout.fillWidth: true
+                text: app.song.title
+                color: window.ink
+                font.pixelSize: window.floating ? 18 : 25
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: !!text
+                text: [app.song.artist, app.song.album].filter(Boolean).join("  ·  ")
+                color: window.dim
+                elide: Text.ElideRight
+            }
+        }
+
         Label {
             Layout.fillWidth: true
             visible: !window.detailsOnly && !window.floating && !window.immersive && !!app.quality
@@ -437,7 +514,7 @@ ApplicationWindow {
         RowLayout {
             Layout.fillWidth: true
             visible: !window.floating
-            opacity: !window.immersive || controls.hovered || controls.activeFocus ? 1 : 0
+            opacity: window.albumArtEffect || !window.immersive || controls.hovered || controls.activeFocus ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: app.preferences.motion ? 160 : 0 } }
             spacing: 12
             id: controls
@@ -479,7 +556,7 @@ ApplicationWindow {
                         width: parent.width * progress.visualPosition
                         height: parent.height
                         radius: 2
-                        color: window.accent
+                        color: window.albumArtEffect ? window.lyricAccent : window.accent
                     }
                 }
                 handle: Rectangle {
@@ -488,7 +565,7 @@ ApplicationWindow {
                     width: 11
                     height: 11
                     radius: 6
-                    color: window.accent
+                    color: window.albumArtEffect ? window.lyricAccent : window.accent
                     visible: progress.enabled
                 }
             }
@@ -504,9 +581,15 @@ ApplicationWindow {
     Preferences {
         id: preferences
         objectName: "preferencesDialog"
+        artworkBlurAvailable: albumVideo.supportsArtworkBlur
         anchors.centerIn: Overlay.overlay
         width: Math.min(window.width - 32, 640)
         height: Math.min(window.height - 36, 680)
+        chooseAlbumVideo: function() {
+            albumVideoDialog.albumKey = app.song.albumKey
+            albumVideoDialog.title = "Choose a video for " + app.song.album
+            albumVideoDialog.open()
+        }
         importAction: function() { importDialog.open() }
         correctionAction: function() { editor.open() }
         importCorrectionsAction: function() { importCorrections.open() }
@@ -642,6 +725,12 @@ ApplicationWindow {
         }
     }
 
+    FileDialog {
+        id: albumVideoDialog
+        property string albumKey
+        nameFilters: ["Video files (*.mp4 *.mov *.webm *.m4v *.mkv)", "All files (*)"]
+        onAccepted: app.setAlbumVideo(albumKey, selectedFile)
+    }
     FileDialog {
         id: importDialog
         title: "Import lyrics for this track"

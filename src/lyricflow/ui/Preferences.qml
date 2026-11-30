@@ -9,6 +9,8 @@ Dialog {
     title: "Settings"
     modal: true
     standardButtons: Dialog.Close
+    property bool artworkBlurAvailable: true
+    property var chooseAlbumVideo
     property var importAction
     property var correctionAction
     property var importCorrectionsAction
@@ -185,7 +187,63 @@ Dialog {
             Choice {
                 label: "Background effect"
                 key: "backgroundEffect"
-                choices: ["Gradient", "CAVA bars", "Spectrum wave", "Solid"]
+                choices: ["Gradient", "Animated album art", "CAVA bars", "Spectrum wave", "Solid"]
+            }
+            Toggle {
+                text: "Find animated artwork online"
+                key: "findAlbumVideo"
+                visible: app.preferences.backgroundEffect === "Animated album art"
+            }
+            Choice {
+                label: "Online artwork quality"
+                key: "albumVideoQuality"
+                choices: [360, 540, 768, 1080]
+                labels: ["360 px", "540 px", "768 px", "1080 px"]
+                visible: app.preferences.backgroundEffect === "Animated album art"
+                enabled: app.preferences.findAlbumVideo
+            }
+            Toggle {
+                text: "Progressive blur at the top of artwork"
+                key: "progressiveArtworkBlur"
+                visible: app.preferences.backgroundEffect === "Animated album art"
+                enabled: panel.artworkBlurAvailable
+                ToolTip.visible: hovered && !enabled
+                ToolTip.text: "Artwork blur requires hardware rendering."
+            }
+            Scale {
+                label: "Progressive blur intensity"
+                key: "progressiveArtworkBlurStrength"
+                visible: app.preferences.backgroundEffect === "Animated album art"
+                         && app.preferences.progressiveArtworkBlur
+                enabled: panel.artworkBlurAvailable
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: app.song.motionSearched
+                text: app.song.motionPending ? "Looking up motion artwork…"
+                      : app.song.motionVideo ? "Online motion artwork found."
+                      : "No online motion artwork found for this track."
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                visible: app.preferences.backgroundEffect === "Animated album art"
+                Button {
+                    text: app.song.albumVideo ? "Replace album video…" : "Choose album video…"
+                    enabled: !!app.song.albumKey
+                    onClicked: panel.chooseAlbumVideo()
+                }
+                Button {
+                    text: "Remove video"
+                    visible: !!app.song.albumVideo
+                    onClicked: app.setAlbumVideo(app.song.albumKey, "")
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: app.preferences.backgroundEffect === "Animated album art"
+                text: app.song.albumKey ? "Videos are saved by album and loop silently."
+                                        : "Play a track with album information to choose a video."
+                wrapMode: Text.Wrap
             }
             Label {
                 Layout.fillWidth: true
@@ -195,7 +253,7 @@ Dialog {
             }
             Scale { label: "Background intensity"; key: "background" }
             Scale { label: "Gradient softness"; key: "blur" }
-            Toggle { text: "Animate backgrounds and transitions"; key: "motion" }
+            Toggle { text: "Enable motion effects"; key: "motion" }
 
             Heading { text: "Desktop" }
             Toggle { text: "Keep main window on top"; key: "onTop" }

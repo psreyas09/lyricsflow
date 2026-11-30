@@ -20,6 +20,7 @@ class QmlTests(unittest.TestCase):
     def test_demo_loads_paints_and_switches_display_modes(self):
         from lyricflow.app_controller import Controller
         from lyricflow.ui.karaoke import KaraokeText
+        from lyricflow.ui.video_frame import SoftwareVideoFrame
 
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(["lyricflow-test", "-platform", "offscreen"])
         app.setOrganizationName("lyricflow-test")
@@ -48,6 +49,7 @@ class QmlTests(unittest.TestCase):
             controller = Controller(demo=True)
         self.addCleanup(controller.worker.close)
         QtQml.qmlRegisterType(KaraokeText, "LyricFlow", 1, 0, "KaraokeText")
+        QtQml.qmlRegisterType(SoftwareVideoFrame, "LyricFlow", 1, 0, "SoftwareVideoFrame")
         engine = QtQml.QQmlApplicationEngine()
         warnings = []
         engine.warnings.connect(lambda messages: warnings.extend(message.toString() for message in messages))
@@ -75,7 +77,46 @@ class QmlTests(unittest.TestCase):
         initial_phase = ambient.property("phase")
         wait(180)
         self.assertGreater(ambient.property("phase"), initial_phase)
+        video_background = window.findChild(QtCore.QObject, "albumVideoBackground")
+        controller.setting("backgroundEffect", "Animated album art")
+        self.assertFalse(video_background.property("active"))
+        self.assertTrue(window.property("gradientEffect"))
+        self.assertTrue(window.property("artworkOnTop"))
+        self.assertTrue(window.findChild(QtCore.QObject, "headerArtwork").property("visible"))
+        self.assertFalse(window.findChild(QtCore.QObject, "panelArtwork").property("visible"))
+        self.assertTrue(window.findChild(QtCore.QObject, "albumArtworkScrim").property("visible"))
+        self.assertEqual(ambient.property("driftPeriod"), 42000)
+        self.assertEqual(ambient.property("textureEdge"), 240)
+        self.assertEqual(ambient.property("driftInterval"), 110)
+        self.assertAlmostEqual(video_background.property("progressiveBlurStrength"), 0.5)
+        controller.setting("progressiveArtworkBlurStrength", 0.85)
+        self.assertAlmostEqual(video_background.property("progressiveBlurStrength"), 0.85)
+        self.assertAlmostEqual(controller.settings.value("progressiveArtworkBlurStrength", type=float), 0.85)
+        self.assertEqual(controller.preferences["albumVideoQuality"], 540)
+        controller.setting("albumVideoQuality", 768)
+        self.assertEqual(controller.preferences["albumVideoQuality"], 768)
+        self.assertEqual(controller.settings.value("albumVideoQuality", type=int), 768)
+        controller.setting("albumVideoQuality", 10000)
+        self.assertEqual(controller.preferences["albumVideoQuality"], 768)
+        controller.setting("background", 1.0)
+        contrast_scrim = window.findChild(QtCore.QObject, "backgroundContrastScrim")
+        self.assertTrue(contrast_scrim.property("visible"))
+        self.assertEqual(contrast_scrim.property("width"), window.width())
+        self.assertEqual(contrast_scrim.property("height"), window.height())
+        controller.setting("background", 0.24)
+
+        album_key = controller.song["albumKey"]
+        video_file = Path(directory.name) / "album.mp4"
+        video_file.touch()
+        video_url = QtCore.QUrl.fromLocalFile(str(video_file))
         controller.setting("motion", False)
+        controller.setAlbumVideo(album_key, video_url)
+        self.assertEqual(controller.song["albumVideo"], video_url.toString())
+        self.assertEqual(controller.settings.value(f"albumVideos/{album_key}"), video_url.toString())
+        self.assertFalse(video_background.property("active"))
+        controller.setAlbumVideo(album_key, QtCore.QUrl())
+        self.assertEqual(controller.song["albumVideo"], "")
+        controller.setting("backgroundEffect", "Gradient")
         stopped_phase = ambient.property("phase")
         wait(140)
         self.assertEqual(ambient.property("phase"), stopped_phase)

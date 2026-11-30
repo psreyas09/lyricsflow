@@ -16,6 +16,7 @@ QSystemTrayIcon = QtWidgets.QSystemTrayIcon
 
 from .app_controller import Controller
 from .ui.karaoke import KaraokeText
+from .ui.video_frame import SoftwareVideoFrame
 
 
 def main():
@@ -36,6 +37,7 @@ def main():
     icon = QIcon(str(ui / "icon.svg"))
     app.setWindowIcon(icon)
     qmlRegisterType(KaraokeText, "LyricFlow", 1, 0, "KaraokeText")
+    qmlRegisterType(SoftwareVideoFrame, "LyricFlow", 1, 0, "SoftwareVideoFrame")
     controller = Controller(args.demo)
     app.aboutToQuit.connect(controller.worker.close)
     engine = QQmlApplicationEngine()

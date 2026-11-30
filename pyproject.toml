@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lyricflow"
-version = "0.1.8"
+version = "0.1.9"
 description = "Native Linux karaoke lyrics for MPRIS players"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -32,7 +32,7 @@ lyricflow-mock-player = "lyricflow.mpris.mock:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"lyricflow.ui" = ["*.qml", "*.svg"]
+"lyricflow.ui" = ["*.qml", "*.svg", "*.frag", "*.qsb"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

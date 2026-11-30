@@ -27,6 +27,7 @@ from .mpris.player import PREFIX, Mpris, Track, metadata, same_track
 from .storage import LyricsManager, Store, restore, xdg
 from .ui.artwork import Cover, CoverArchive, TARGET_EDGE, load_artwork, youtube_music_cover_url
 from .ui.lyric_model import LyricModel
+from .ui.motion_art import ARTWORK_EDGES, DEFAULT_ARTWORK_EDGE, MotionArt
 
 from .ui.spectrum import Spectrum
 
@@ -34,7 +35,9 @@ LOG = logging.getLogger(__name__)
 DEFAULTS = {
     "mode": "Both", "language": "auto", "style": "natural", "diacritics": True,
     "theme": "Dark", "accent": "#ed9f77", "fontSize": 40, "font": "", "wordUnderline": True,
-    "motion": True, "backgroundEffect": "Gradient", "contentView": "Everything",
+    "motion": True, "backgroundEffect": "Animated album art", "findAlbumVideo": True, "contentView": "Everything",
+    "albumVideoQuality": DEFAULT_ARTWORK_EDGE, "progressiveArtworkBlur": False,
+    "progressiveArtworkBlurStrength": 0.5,
     "blur": 0.75, "background": 0.24, "alignment": "Center",
     "automatic": True, "lyricsServers": "", "globalOffset": 0, "player": "", "reconcile": 5,
     "onTop": False, "overlayOpacity": 0.9, "overlayFont": 27, "tray": False,
@@ -72,7 +75,7 @@ class Worker:
     async def serve(self):
         self.stop = asyncio.Event()
         self.bus = Mpris(self.bridge.player_update.emit)
-        self.track_task = self.search_task = self.art_task = None
+        self.track_task = self.search_task = self.art_task = self.motion_task = None
         try:
             self.store = Store(xdg("XDG_DATA_HOME", ".local/share") / "lyricflow" / "library.sqlite3")
             self.cache_available = True
@@ -80,7 +83,7 @@ class Worker:
             LOG.error("Could not open lyric database: %s", exc)
             self.cache_available = False
             self.store = Store(Path(":memory:"))
-        agent = os.environ.get("LYRICFLOW_USER_AGENT", "LyricFlow/0.1.8 (urn:desktop:io.github.lyricflow.LyricFlow)")
+        agent = os.environ.get("LYRICFLOW_USER_AGENT", "LyricFlow/0.1.9 (urn:desktop:io.github.lyricflow.LyricFlow)")
         headers = {"User-Agent": agent}
         app_id = os.environ.get("LYRICFLOW_LRCLIB_APP_ID")
         public_headers = {"Lrclib-App-Id": app_id} if app_id else None
@@ -90,6 +93,7 @@ class Worker:
         ):
             self.lyric_client = client
             self.cover_archive = CoverArchive(self.art_client)
+            self.motion_art = MotionArt(self.art_client)
             self.public_provider = LrcLib(client, headers=public_headers)
             self.amll_provider = Amll(client)
             self.better_provider = BetterLyrics(client)
@@ -97,10 +101,10 @@ class Worker:
             task = asyncio.create_task(self.bus.run()) if not self.demo else None
             self.ready.set()
             await self.stop.wait()
-            for pending in (task, self.track_task, self.search_task, self.art_task):
+            for pending in (task, self.track_task, self.search_task, self.art_task, self.motion_task):
                 if pending:
                     pending.cancel()
-            await asyncio.gather(*(p for p in (task, self.track_task, self.search_task, self.art_task) if p),
+            await asyncio.gather(*(p for p in (task, self.track_task, self.search_task, self.art_task, self.motion_task) if p),
                                  return_exceptions=True)
         self.store.db.close()
 
@@ -135,6 +139,24 @@ class Worker:
             self.public_provider, self.amll_provider, self.better_provider,
             *(previous[url] if url in previous else LrcLib(self.lyric_client, url) for url in urls),
         ]
+
+    def motion_artwork(self, track, max_edge, request_key):
+        if self.motion_task:
+            self.motion_task.cancel()
+            self.motion_task = None
+        if track is None:
+            return
+
+        async def fetch():
+            namespace = f"album-motion-catalog-{max_edge}"
+            url = self.store.get(namespace, track.key, 86400)
+            if not url:
+                url = await self.motion_art.find(track, max_edge)
+                if url:
+                    self.store.put(namespace, track.key, url)
+            self.bridge.motion_update.emit(request_key, url)
+
+        self.motion_task = asyncio.create_task(fetch())
 
     def artwork(self, track):
         if self.art_task:
@@ -266,6 +288,7 @@ class Controller(QObject):
     search_update = Signal(str, object, str)
     notice_update = Signal(str)
     art_update = Signal(str, str, object)
+    motion_update = Signal(str, str)
     trackChanged = Signal()
     lyricsChanged = Signal()
     statusChanged = Signal()
@@ -283,12 +306,17 @@ class Controller(QObject):
         self._spectrum = Spectrum(self)
         self.settings = QSettings()
         self.options = {k: self.settings.value(k, v, type=type(v)) for k, v in DEFAULTS.items()}
+        if self.options["albumVideoQuality"] not in ARTWORK_EDGES:
+            self.options["albumVideoQuality"] = DEFAULT_ARTWORK_EDGE
         if not self.settings.contains("motion"):
             self.options["motion"] = desktop_motion()
         self.track = Track()
         self.lyric_track = self.track
         self.service = ""
         self.cover = Cover()
+        self.motion_key = ""
+        self.motion_url = ""
+        self.motion_pending = False
         self.players = ()
         self.mpris_error = ""
         self.playback_status = "Stopped"
@@ -313,6 +341,7 @@ class Controller(QObject):
         self.search_update.connect(self.on_search)
         self.notice_update.connect(self.on_notice)
         self.art_update.connect(self.on_art)
+        self.motion_update.connect(self.on_motion_art)
         self.worker = Worker(self, demo)
         try:
             sources = provider_urls(self.options["lyricsServers"])
@@ -360,6 +389,7 @@ class Controller(QObject):
                 self.cover = Cover()
             self.worker.call(self.worker.artwork, track)
         self.track, self.service, self.players = track, service, players
+        self.refresh_motion_art()
         self.mpris_error = error
         self.playback_status = values.get("PlaybackStatus", "Stopped")
         self.can_seek = bool(values.get("CanSeek")) and (self.demo or track.path.startswith("/") and
@@ -381,6 +411,27 @@ class Controller(QObject):
         self.tick()
         if immediate or changed or reset_clock:
             self.jump.emit()
+
+    def refresh_motion_art(self):
+        enabled = (not self.demo and self.track.title and self.track.artist
+                   and self.options["findAlbumVideo"] and self.options["motion"]
+                   and self.options["backgroundEffect"] == "Animated album art"
+                   and self.options["background"] > 0 and not self.song["albumVideo"])
+        max_edge = self.options["albumVideoQuality"]
+        key = f"{self.track.key}:{max_edge}" if enabled else ""
+        if key == self.motion_key:
+            return
+        self.motion_key = key
+        self.motion_url = ""
+        self.motion_pending = bool(key)
+        self.worker.call(self.worker.motion_artwork, self.track if enabled else None, max_edge, key)
+
+    @Slot(str, str)
+    def on_motion_art(self, key, url):
+        if key == self.motion_key:
+            self.motion_url = url
+            self.motion_pending = False
+            self.trackChanged.emit()
 
     @Slot(str, str, object)
     def on_art(self, key, original, cover):
@@ -479,6 +530,10 @@ class Controller(QObject):
         if key not in DEFAULTS:
             return
         value = type(DEFAULTS[key])(value)
+        if key == "progressiveArtworkBlurStrength":
+            value = min(1.0, max(0.0, value))
+        if key == "albumVideoQuality" and value not in ARTWORK_EDGES:
+            return
         if key == "lyricsServers":
             try:
                 urls = provider_urls(value)
@@ -492,6 +547,9 @@ class Controller(QObject):
             return
         self.options[key] = value
         self.settings.setValue(key, value)
+        if key in {"findAlbumVideo", "albumVideoQuality", "motion", "backgroundEffect", "background"}:
+            self.refresh_motion_art()
+            self.trackChanged.emit()
         self.settingsChanged.emit()
         self.tick()
         if key in {"player", "reconcile"}:
@@ -527,6 +585,21 @@ class Controller(QObject):
     def useAutomatic(self):
         if self.track.title:
             self.worker.call(self.worker.use_automatic, self.lyric_track, dict(self.options))
+
+    @Slot(str, QUrl)
+    def setAlbumVideo(self, album_key, url):
+        if len(album_key) != 64 or any(c not in "0123456789abcdef" for c in album_key):
+            return
+        key = f"albumVideos/{album_key}"
+        if url.isEmpty():
+            self.settings.remove(key)
+        elif url.isLocalFile() and Path(url.toLocalFile()).is_file():
+            self.settings.setValue(key, url.toString())
+        else:
+            self.on_notice("Choose an existing video file.")
+            return
+        self.refresh_motion_art()
+        self.trackChanged.emit()
 
     @Slot(QUrl)
     def importLyrics(self, url):
@@ -574,13 +647,22 @@ class Controller(QObject):
 
     @Property("QVariantMap", notify=trackChanged)
     def song(self):
+        album_key = ""
+        album_video = ""
+        if self.track.album:
+            fields = (self.track.album, self.track.album_artist or self.track.artist)
+            album_key = hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()
+            album_video = self.settings.value(f"albumVideos/{album_key}", "", type=str)
         cover = self.cover
         if self.demo:
             cover = Cover(QUrl.fromLocalFile(str(Path(__file__).parent / "ui" / "night.svg")).toString(),
                           ("#936077", "#c47866", "#453759"), 640)
         return {"title": self.track.title, "artist": self.track.artist, "album": self.track.album,
                 "duration": self.track.duration or 0, "art": cover.url,
-                "artPalette": list(cover.palette), "artEdge": cover.edge}
+                "artPalette": list(cover.palette), "artEdge": cover.edge,
+                "albumKey": album_key, "albumVideo": album_video,
+                "motionVideo": self.motion_url, "motionPending": self.motion_pending,
+                "motionSearched": bool(self.motion_key)}
 
     @Property(QObject, constant=True)
     def lyricModel(self):

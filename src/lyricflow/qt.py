@@ -7,3 +7,12 @@ except ModuleNotFoundError as exc:
         raise
     from PyQt6 import QtCore, QtGui, QtQml, QtQuick, QtWidgets
     from PyQt6.QtCore import pyqtProperty as Property, pyqtSignal as Signal, pyqtSlot as Slot
+
+# Load the binding's video types for QML's QVideoSink signals when available.
+try:
+    if QtCore.__name__.startswith("PySide6"):
+        from PySide6 import QtMultimedia
+    else:
+        from PyQt6 import QtMultimedia
+except ImportError:
+    QtMultimedia = None

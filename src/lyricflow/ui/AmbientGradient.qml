@@ -11,6 +11,9 @@ Item {
     property real intensity: 0.24
     property real softness: 0.75
     property real phase: 0
+    property int driftPeriod: 22000
+    property int textureEdge: 384
+    property int driftInterval: 55
 
     property color first: coverColors[0] || background
     property color second: coverColors[1] || first
@@ -26,8 +29,8 @@ Item {
 
     Canvas {
         id: field
-        width: 384
-        height: Math.round(Math.max(144, Math.min(384, ambient.height * width / Math.max(1, ambient.width))))
+        width: ambient.textureEdge
+        height: Math.round(Math.max(width * 0.375, Math.min(width, ambient.height * width / Math.max(1, ambient.width))))
         visible: ambient.intensity > 0 && ambient.coverColors.length > 0
         antialiasing: true
         transform: Scale {
@@ -61,18 +64,23 @@ Item {
         onVisibleChanged: if (visible) requestPaint()
     }
 
-    onFirstChanged: field.requestPaint()
-    onSecondChanged: field.requestPaint()
-    onThirdChanged: field.requestPaint()
-    onIntensityChanged: field.requestPaint()
-    onSoftnessChanged: field.requestPaint()
-    onLightChanged: field.requestPaint()
-    onPhaseChanged: field.requestPaint()
+    function repaintVisibleMesh() {
+        if (field.visible)
+            field.requestPaint()
+    }
+
+    onFirstChanged: repaintVisibleMesh()
+    onSecondChanged: repaintVisibleMesh()
+    onThirdChanged: repaintVisibleMesh()
+    onIntensityChanged: repaintVisibleMesh()
+    onSoftnessChanged: repaintVisibleMesh()
+    onLightChanged: repaintVisibleMesh()
+    onPhaseChanged: repaintVisibleMesh()
 
     Timer {
-        interval: 55
+        interval: ambient.driftInterval
         repeat: true
         running: ambient.drift && ambient.motion && field.visible
-        onTriggered: ambient.phase = (ambient.phase + Math.PI * 2 * interval / 22000) % (Math.PI * 2)
+        onTriggered: ambient.phase = (ambient.phase + Math.PI * 2 * interval / ambient.driftPeriod) % (Math.PI * 2)
     }
 }

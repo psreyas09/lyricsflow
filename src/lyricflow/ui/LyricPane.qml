@@ -8,8 +8,6 @@ Item {
     property color dim
     property color accent
     property bool progressUnderline: false
-    property color scrim: "transparent"
-    property real scrimOpacity: 0
     property string mode: app.preferences.mode
     property int fontSize: app.preferences.fontSize
     property bool motion: app.preferences.motion
@@ -58,12 +56,6 @@ Item {
         property: "contentY"
         duration: 420
         easing.type: Easing.InOutCubic
-    }
-    Rectangle {
-        anchors.fill: parent
-        color: pane.scrim
-        opacity: pane.scrimOpacity
-        visible: opacity > 0
     }
     Item {
         id: gapIndicator
