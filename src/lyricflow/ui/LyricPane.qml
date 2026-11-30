@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import LyricFlow 1.0
 
 Item {
@@ -13,6 +14,8 @@ Item {
     property bool motion: app.preferences.motion
     property bool interactive: true
     property bool compact: false
+    property real topChromeInset: 0
+    readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
 
     onVisibleChanged: if (visible) Qt.callLater(function() { pane.recenter(false) })
 
@@ -60,7 +63,9 @@ Item {
     Item {
         id: gapIndicator
         objectName: "lyricGapIndicator"
+        z: 1
         anchors.top: parent.top
+        anchors.topMargin: pane.topChromeInset
         width: parent.width
         height: visible ? (pane.compact ? 18 : 30) : 0
         readonly property var timing: app.lyricGap
@@ -89,7 +94,8 @@ Item {
     ListView {
         id: view
         objectName: "lyricList"
-        anchors.top: gapIndicator.bottom
+        anchors.top: parent.top
+        anchors.topMargin: gapIndicator.height
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -111,6 +117,15 @@ Item {
             required property var startMs
             required property var words
             required property int index
+            readonly property real edgeOpacity: {
+                if (pane.compact)
+                    return 1
+                const fadeHeight = Math.max(1, Math.min(72, view.height * 0.18))
+                const top = y - view.contentY
+                const bottom = view.height - top - content.implicitHeight
+                const distance = Math.max(0, Math.min(1, Math.min(top, bottom) / fadeHeight))
+                return distance * distance * (3 - 2 * distance)
+            }
             property bool active: app.activeLines.indexOf(index) !== -1
             property bool plain: app.quality === "Plain lyrics"
             property color textColor: active || plain ? pane.ink : pane.dim
@@ -134,8 +149,16 @@ Item {
                 width: Math.max(1, parent.width - (pane.compact ? 12 : 52))
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 5
-                opacity: lyric.active || lyric.plain ? 1 : 0.78
-                Behavior on opacity {
+                property real lineOpacity: lyric.active || lyric.plain ? 1 : 0.78
+                opacity: lineOpacity * lyric.edgeOpacity
+                layer.enabled: !pane.software && lyric.edgeOpacity > 0 && lyric.edgeOpacity < 1
+                layer.effect: MultiEffect {
+                    blurEnabled: true
+                    blurMax: 12
+                    blur: (1 - lyric.edgeOpacity) * 0.75
+                    autoPaddingEnabled: false
+                }
+                Behavior on lineOpacity {
                     NumberAnimation { duration: pane.motion ? 270 : 0; easing.type: Easing.OutCubic }
                 }
                 transform: Translate {

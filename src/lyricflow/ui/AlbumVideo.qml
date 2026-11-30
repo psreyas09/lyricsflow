@@ -37,54 +37,6 @@ Item {
             fillMode: VideoOutput.PreserveAspectCrop
         }
     }
-    Loader {
-        id: topBlur
-        objectName: "artworkTopBlur"
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        height: parent.height * 0.58
-        // Sigma is in logical pixels. The midpoint applies a 30 px blur.
-        readonly property real sigma: backdrop.parent ? 60 * backdrop.parent.progressiveBlurStrength : 0
-        active: backdrop.showingVideo && !backdrop.software && !!backdrop.parent
-                && !!backdrop.parent.progressiveBlur && sigma > 0 && width > 0 && height > 0
-        sourceComponent: Item {
-            ShaderEffectSource {
-                id: blurInput
-                visible: false
-                sourceItem: videoLayer
-                sourceRect: Qt.rect(0, 0, topBlur.width, topBlur.height)
-                textureSize: Qt.size(Math.max(1, Math.ceil(topBlur.width / 4)),
-                                     Math.max(1, Math.ceil(topBlur.height / 4)))
-            }
-            ShaderEffect {
-                id: horizontalBlur
-                visible: false
-                width: blurInput.textureSize.width
-                height: blurInput.textureSize.height
-                layer.enabled: true
-                layer.smooth: true
-
-                property var source: blurInput
-                property vector2d texelStep: Qt.vector2d(1 / width, 0)
-                property real sigma: topBlur.sigma * width / topBlur.width
-                property real feather: 0
-                fragmentShader: "ArtworkBlur.frag.qsb"
-            }
-            ShaderEffect {
-                anchors.fill: parent
-                layer.enabled: true
-                layer.smooth: true
-                layer.textureSize: blurInput.textureSize
-
-                property var source: horizontalBlur
-                property vector2d texelStep: Qt.vector2d(0, 1 / blurInput.textureSize.height)
-                property real sigma: topBlur.sigma * blurInput.textureSize.height / topBlur.height
-                property real feather: 1
-                fragmentShader: "ArtworkBlur.frag.qsb"
-            }
-        }
-    }
     SoftwareVideoFrame {
         id: softwareFrame
         anchors.fill: parent

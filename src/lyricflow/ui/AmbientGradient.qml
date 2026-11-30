@@ -8,6 +8,8 @@ Item {
     property bool light: false
     property bool motion: true
     property bool drift: false
+    property var spectrumLevels: []
+    property vector3d energy: Qt.vector3d(0, 0, 0)
     property real intensity: 0.24
     property real softness: 0.75
     property real phase: 0
@@ -27,60 +29,107 @@ Item {
         color: ambient.background
     }
 
-    Canvas {
+    component Bloom: Canvas {
+        id: bloom
+        required property color tint
+        required property real centerX
+        required property real centerY
+        required property real radius
+
+        width: 128
+        height: width
+        x: centerX - radius
+        y: centerY - radius
+        transform: Scale {
+            xScale: 2 * bloom.radius / bloom.width
+            yScale: 2 * bloom.radius / bloom.height
+        }
+
+        onTintChanged: requestPaint()
+        onVisibleChanged: if (visible) requestPaint()
+        onPaint: {
+            const ctx = getContext("2d")
+            const center = width / 2
+            ctx.clearRect(0, 0, width, height)
+            const glow = ctx.createRadialGradient(center, center, 0, center, center, center)
+            glow.addColorStop(0, tint)
+            glow.addColorStop(0.44, Qt.rgba(tint.r, tint.g, tint.b, 0.52))
+            glow.addColorStop(1, Qt.rgba(tint.r, tint.g, tint.b, 0))
+            ctx.fillStyle = glow
+            ctx.fillRect(0, 0, width, height)
+        }
+    }
+
+    // Animate the bloom geometry in the scene graph. The textures only need
+    // painting again when their colors change.
+    Item {
         id: field
         width: ambient.textureEdge
         height: Math.round(Math.max(width * 0.375, Math.min(width, ambient.height * width / Math.max(1, ambient.width))))
         visible: ambient.intensity > 0 && ambient.coverColors.length > 0
-        antialiasing: true
+        readonly property real strength: Math.min(1, ambient.intensity * (ambient.light ? 0.66 : 1.08))
+        readonly property real baseRadius: width * (0.59 + ambient.softness * 0.24)
+        readonly property real sine: Math.sin(ambient.phase)
+        readonly property real cosine: Math.cos(ambient.phase)
         transform: Scale {
             xScale: ambient.width / field.width
             yScale: ambient.height / field.height
         }
+        clip: true
 
-        function bloom(ctx, tint, x, y, radius, strength) {
-            const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius)
-            gradient.addColorStop(0, Qt.rgba(tint.r, tint.g, tint.b, strength))
-            gradient.addColorStop(0.44, Qt.rgba(tint.r, tint.g, tint.b, strength * 0.52))
-            gradient.addColorStop(1, Qt.rgba(tint.r, tint.g, tint.b, 0))
-            ctx.fillStyle = gradient
-            ctx.fillRect(0, 0, width, height)
+        Bloom {
+            tint: ambient.first
+            centerX: field.width * (0.16 + 0.13 * field.sine + 0.22 * ambient.energy.x)
+            centerY: field.height * (0.29 + 0.17 * field.cosine + 0.14 * ambient.energy.x)
+            radius: field.baseRadius * (1 + 0.24 * ambient.energy.x)
+            opacity: field.strength
         }
 
-        onPaint: {
-            const ctx = getContext("2d")
-            ctx.clearRect(0, 0, width, height)
-            const angle = ambient.phase
-            const strength = Math.min(1, ambient.intensity * (ambient.light ? 0.66 : 1.08))
-            const scale = width * (0.59 + ambient.softness * 0.24)
-            bloom(ctx, ambient.first, width * (0.16 + 0.13 * Math.sin(angle)),
-                  height * (0.29 + 0.17 * Math.cos(angle)), scale, strength)
-            bloom(ctx, ambient.second, width * (0.82 + 0.15 * Math.cos(angle)),
-                  height * (0.81 + 0.21 * Math.sin(angle)), scale * 0.82, strength * 0.67)
-            bloom(ctx, ambient.third, width * (0.58 - 0.19 * Math.sin(angle)),
-                  height * (-0.12 + 0.14 * Math.cos(angle)), scale * 0.71, strength * 0.57)
+        Bloom {
+            tint: ambient.second
+            centerX: field.width * (0.82 + 0.15 * field.cosine - 0.19 * ambient.energy.y)
+            centerY: field.height * (0.81 + 0.21 * field.sine - 0.22 * ambient.energy.y)
+            radius: field.baseRadius * (0.82 + 0.18 * ambient.energy.y)
+            opacity: field.strength * 0.67
         }
-        onHeightChanged: requestPaint()
-        onVisibleChanged: if (visible) requestPaint()
+
+        Bloom {
+            tint: ambient.third
+            centerX: field.width * (0.58 - 0.19 * field.sine + 0.15 * ambient.energy.z)
+            centerY: field.height * (-0.12 + 0.14 * field.cosine + 0.24 * ambient.energy.z)
+            radius: field.baseRadius * (0.71 + 0.2 * ambient.energy.z)
+            opacity: field.strength * 0.57
+        }
     }
 
-    function repaintVisibleMesh() {
-        if (field.visible)
-            field.requestPaint()
+    function bandEnergy(start, end) {
+        let peak = 0
+        let total = 0
+        for (let i = start; i < end; ++i) {
+            peak = Math.max(peak, spectrumLevels[i])
+            total += spectrumLevels[i]
+        }
+        return end > start ? 0.55 * peak + 0.45 * total / (end - start) : 0
     }
 
-    onFirstChanged: repaintVisibleMesh()
-    onSecondChanged: repaintVisibleMesh()
-    onThirdChanged: repaintVisibleMesh()
-    onIntensityChanged: repaintVisibleMesh()
-    onSoftnessChanged: repaintVisibleMesh()
-    onLightChanged: repaintVisibleMesh()
-    onPhaseChanged: repaintVisibleMesh()
+    function easeEnergy(current, target) {
+        return current + (target - current) * (target > current ? 0.64 : 0.25)
+    }
 
     Timer {
-        interval: ambient.driftInterval
+        interval: ambient.spectrumLevels.length ? 55 : ambient.driftInterval
         repeat: true
         running: ambient.drift && ambient.motion && field.visible
-        onTriggered: ambient.phase = (ambient.phase + Math.PI * 2 * interval / ambient.driftPeriod) % (Math.PI * 2)
+        onTriggered: {
+            const count = ambient.spectrumLevels.length
+            const low = Math.ceil(count * 0.2)
+            const high = Math.ceil(count * 0.55)
+            const previous = ambient.energy
+            ambient.energy = Qt.vector3d(
+                ambient.easeEnergy(previous.x, ambient.bandEnergy(0, low)),
+                ambient.easeEnergy(previous.y, ambient.bandEnergy(low, high)),
+                ambient.easeEnergy(previous.z, ambient.bandEnergy(high, count)))
+            ambient.phase = (ambient.phase + Math.PI * 2 * interval / ambient.driftPeriod) % (Math.PI * 2)
+        }
     }
 }

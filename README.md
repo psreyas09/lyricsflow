@@ -9,19 +9,19 @@ Pre-built packages for `v0.1.9` are available in the [`dist/`](dist/) directory:
 - **Fedora / RHEL / openSUSE (`.rpm`)**
 
   ```bash
-  sudo dnf install ./dist/lyricflow-0.1.9-1.noarch.rpm
+  sudo dnf install ./dist/lyricflow-0.1.9-2.noarch.rpm
   ```
 
 - **Debian / Ubuntu / Linux Mint / Pop!_OS (`.deb`)**
 
   ```bash
-  sudo apt install ./dist/lyricflow_0.1.9-1_all.deb
+  sudo apt install ./dist/lyricflow_0.1.9-2_all.deb
   ```
 
 - **Arch Linux / Manjaro / EndeavourOS (`.pkg.tar.zst`)**
 
   ```bash
-  sudo pacman -U ./dist/lyricflow-0.1.9-1-any.pkg.tar.zst
+  sudo pacman -U ./dist/lyricflow-0.1.9-2-any.pkg.tar.zst
   ```
 
 After installing, launch **LyricFlow** from your application menu or run `lyricflow` from a terminal (`lyricflow --demo` for the offline demo).
@@ -107,7 +107,7 @@ Choose what to display from the **View** menu. LyricFlow remembers your choice.
 
 **Compact**, **Overlay**, and **Full screen** are also in the **View** menu. Press F11 to toggle full screen or Escape to return to the main view. To move a window on Niri or another compatible compositor, drag the small grip at the top center. Drag an edge or corner to resize. The overlay requests always-on-top, and Wayland compositors decide whether to honor it. Click-through is available on X11. A supported tray can restore the main window, and GNOME may require an AppIndicator or StatusNotifier extension.
 
-In **Settings → Background effect**, select **Gradient**, **Animated album art**, **CAVA bars**, **Spectrum wave**, or **Solid**. Gradient uses colors sampled from the cover and drifts during playback. Adjust **Background intensity** for the gradient and visualizers, or **Gradient softness** for the gradient. LyricFlow follows GNOME’s animation preference at startup until you set **Enable motion effects** yourself. **Animated album art** is the default for new settings. LyricFlow looks up the song and artist in Apple Music’s web catalog and a community artwork index, then streams matching motion artwork silently behind the lyrics and controls. In Appearance, you can disable the lookup, set the preferred maximum online artwork quality from 360 to 1080 px, or choose a local video to override it. The default is 540 px. LyricFlow uses the closest available rendition if the provider has none at or below the limit. If no track or album loop is available, LyricFlow looks for motion artwork on the primary artist’s Apple Music page. LyricFlow remembers local video selections and pauses and dims the backdrop with playback. Albums without a clip show the cover over a softly shifting mesh sampled from its colors.
+In **Settings → Background effect**, select **Gradient**, **Animated album art**, **CAVA bars**, **Spectrum wave**, or **Solid**. Gradient uses colors sampled from the cover and responds to bass, mids, and treble through CAVA. Without CAVA it drifts during playback. Adjust **Background intensity** for the gradient and visualizers, or **Gradient softness** for the gradient. LyricFlow follows GNOME’s animation preference at startup until you set **Enable motion effects** yourself. **Animated album art** is the default for new settings. LyricFlow looks up the song and artist in Apple Music’s web catalog and a community artwork index, then streams matching motion artwork silently behind the lyrics and controls. In Appearance, you can disable the lookup, set the preferred maximum online artwork quality from 360 to 1080 px, or choose a local video to override it. The default is 540 px. LyricFlow uses the closest available rendition if the provider has none at or below the limit. If no track or album loop is available, LyricFlow looks for motion artwork on the primary artist’s Apple Music page. LyricFlow remembers local video selections and pauses and dims the backdrop with playback. Albums without a clip show the cover over a softly shifting mesh sampled from its colors.
 
 Both audio visualizers use CAVA to read system audio through the PulseAudio interface, including on Fedora’s PipeWire setup. Install it with `sudo dnf install cava` and start playback to see the visualization. The animation setting must be enabled.
 

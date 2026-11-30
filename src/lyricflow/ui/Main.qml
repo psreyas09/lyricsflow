@@ -30,7 +30,10 @@ ApplicationWindow {
     readonly property bool audioEffect: backgroundEffect === "CAVA bars" || backgroundEffect === "Spectrum wave"
     readonly property bool audioActive: audioEffect && visible && visibility !== Window.Minimized
                                         && app.playing && app.preferences.motion && app.preferences.background > 0
-    onAudioActiveChanged: app.spectrum.setActive(audioActive)
+    readonly property bool gradientAudioActive: gradientEffect && playbackVisible && app.preferences.motion
+                                                && backgroundIntensity > 0 && app.song.artPalette.length > 0
+    readonly property bool spectrumActive: audioActive || gradientAudioActive
+    onSpectrumActiveChanged: app.spectrum.setActive(spectrumActive)
     readonly property bool light: app.preferences.theme === "Light" && !albumArtEffect
     readonly property color ink: albumArtEffect ? "#ffffff" : light ? "#241b26" : "#fff1e7"
     readonly property color dim: albumArtEffect ? "#e8dee6" : light ? "#6f5d6e" : "#aa9ba9"
@@ -179,13 +182,21 @@ ApplicationWindow {
         onTriggered: app.advance()
     }
 
+    Item {
+        id: blurBackdrop
+        objectName: "blurBackdrop"
+        anchors.fill: parent
+    }
+
     AmbientGradient {
+        parent: blurBackdrop
         anchors.fill: parent
         background: window.canvas
         coverColors: app.song.artPalette
         light: window.light
         motion: app.preferences.motion
         drift: window.playbackVisible
+        spectrumLevels: window.gradientAudioActive ? app.spectrum.levels : []
         intensity: !window.gradientEffect ? 0
                    : window.backgroundIntensity * (window.albumArtEffect && !app.playing ? 0.78 : 1)
         Behavior on intensity { NumberAnimation { duration: window.albumArtEffect && app.preferences.motion ? 500 : 0 } }
@@ -197,6 +208,8 @@ ApplicationWindow {
 
     Loader {
         id: albumVideo
+        parent: blurBackdrop
+        z: 1
         objectName: "albumVideoBackground"
         anchors.fill: parent
         readonly property url videoSource: app.song.albumVideo || app.song.motionVideo
@@ -213,6 +226,8 @@ ApplicationWindow {
 
     Rectangle {
         objectName: "albumArtworkScrim"
+        parent: blurBackdrop
+        z: 2
         anchors.fill: parent
         visible: window.albumArtEffect && (window.showingAlbumVideo || !!app.song.art)
         gradient: Gradient {
@@ -228,6 +243,8 @@ ApplicationWindow {
     }
 
     Loader {
+        parent: blurBackdrop
+        z: 2
         anchors.fill: parent
         active: window.audioActive
         sourceComponent: AudioVisualizer {
@@ -240,102 +257,138 @@ ApplicationWindow {
 
     Rectangle {
         objectName: "backgroundContrastScrim"
+        parent: blurBackdrop
+        z: 3
         anchors.fill: parent
         color: window.canvas
         opacity: window.lyricScrimOpacity
         visible: opacity > 0
     }
 
+    Loader {
+        id: topBlur
+        objectName: "artworkTopBlur"
+        z: 1
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: window.height * 0.25
+        active: window.windowOnScreen && window.albumArtEffect && !window.floating && headerSpace.visible
+                && albumVideo.supportsArtworkBlur && albumVideo.progressiveBlur
+                && albumVideo.progressiveBlurStrength > 0 && (window.showingAlbumVideo || !!app.song.art)
+        sourceComponent: ProgressiveBlur {
+            backdrop: blurBackdrop
+            sigma: 60 * albumVideo.progressiveBlurStrength
+            tint: window.artworkScrim
+        }
+    }
+
+    RowLayout {
+        id: pageHeader
+        z: 2
+        visible: headerSpace.visible
+        x: contentLayout.x + headerSpace.x
+        y: contentLayout.y + headerSpace.y
+        width: headerSpace.width
+        height: headerSpace.height
+        spacing: 8
+        Image {
+            source: "icon.svg"
+            Layout.preferredWidth: 28
+            Layout.preferredHeight: 28
+            visible: !window.floating
+        }
+        Artwork {
+            objectName: "floatingArtwork"
+            visible: window.floating && !window.detailsOnly && window.showCover && !!app.song.art
+            Layout.preferredWidth: 28
+            Layout.preferredHeight: 28
+            source: visible ? app.song.art : ""
+            surface: window.surface
+            radius: 5
+            motion: app.preferences.motion
+        }
+        Label {
+            text: window.floating && app.song.title && !window.detailsOnly ? app.song.title : "LyricFlow"
+            color: window.ink
+            font.pixelSize: window.floating ? 13 : 18
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+            Layout.fillWidth: true
+        }
+        ComboBox {
+            id: display
+            visible: !window.floating && !window.detailsOnly
+            model: app.hasTranslation ? ["Original", "Romanized", "Both", "English", "Romanized + English"]
+                                       : ["Original", "Romanized", "Both"]
+            currentIndex: Math.max(0, model.indexOf(app.preferences.mode))
+            onActivated: app.setting("mode", currentText)
+            Accessible.name: "Lyrics languages"
+        }
+        ToolButton {
+            text: "Search"
+            visible: !window.floating && !window.detailsOnly
+            enabled: !!app.song.title
+            onClicked: search.open()
+        }
+        ToolButton {
+            text: window.floating ? "Restore" : "View"
+            onClicked: window.floating ? window.mode("Main") : views.open()
+            Menu {
+                id: views
+                y: parent.height
+                palette.window: window.canvas
+                palette.windowText: window.ink
+                palette.light: window.surface
+                palette.midlight: window.surface
+                ButtonGroup { id: contentChoices }
+                MenuItem {
+                    text: "Everything"
+                    checkable: true
+                    ButtonGroup.group: contentChoices
+                    checked: window.contentView === text
+                    onTriggered: app.setting("contentView", text)
+                }
+                MenuItem {
+                    text: "Song details"
+                    checkable: true
+                    ButtonGroup.group: contentChoices
+                    checked: window.detailsOnly
+                    onTriggered: app.setting("contentView", text)
+                }
+                MenuItem {
+                    text: "Song name and lyrics"
+                    checkable: true
+                    ButtonGroup.group: contentChoices
+                    checked: window.contentView === text
+                    onTriggered: app.setting("contentView", text)
+                }
+                MenuSeparator {}
+                MenuItem { text: "Compact"; onTriggered: window.mode("Compact") }
+                MenuItem { text: "Overlay"; onTriggered: window.mode("Overlay") }
+                MenuItem { text: "Full screen"; onTriggered: window.mode("Full screen") }
+            }
+        }
+        ToolButton { text: "Settings"; visible: !window.floating; onClicked: preferences.open() }
+    }
+
     ColumnLayout {
+        id: contentLayout
+        parent: blurBackdrop
+        z: 4
         anchors.fill: parent
         anchors.margins: window.floating ? 12 : window.wide ? 32 : 20
         anchors.topMargin: moveGrip.visible ? Math.max(24, anchors.margins) : anchors.margins
         spacing: window.floating ? 2 : 12
-        RowLayout {
+        Item {
+            id: headerSpace
             Layout.fillWidth: true
+            implicitHeight: pageHeader.implicitHeight
             visible: !window.immersive
-            spacing: 8
-            Image {
-                source: "icon.svg"
-                Layout.preferredWidth: 28
-                Layout.preferredHeight: 28
-                visible: !window.floating
-            }
-            Artwork {
-                objectName: "floatingArtwork"
-                visible: window.floating && !window.detailsOnly && window.showCover && !!app.song.art
-                Layout.preferredWidth: 28
-                Layout.preferredHeight: 28
-                source: visible ? app.song.art : ""
-                surface: window.surface
-                radius: 5
-                motion: app.preferences.motion
-            }
-            Label {
-                text: window.floating && app.song.title && !window.detailsOnly ? app.song.title : "LyricFlow"
-                color: window.ink
-                font.pixelSize: window.floating ? 13 : 18
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-                Layout.fillWidth: true
-            }
-            ComboBox {
-                id: display
-                visible: !window.floating && !window.detailsOnly
-                model: app.hasTranslation ? ["Original", "Romanized", "Both", "English", "Romanized + English"]
-                                           : ["Original", "Romanized", "Both"]
-                currentIndex: Math.max(0, model.indexOf(app.preferences.mode))
-                onActivated: app.setting("mode", currentText)
-                Accessible.name: "Lyrics languages"
-            }
-            ToolButton {
-                text: "Search"
-                visible: !window.floating && !window.detailsOnly
-                enabled: !!app.song.title
-                onClicked: search.open()
-            }
-            ToolButton {
-                text: window.floating ? "Restore" : "View"
-                onClicked: window.floating ? window.mode("Main") : views.open()
-                Menu {
-                    id: views
-                    y: parent.height
-                    palette.window: window.canvas
-                    palette.windowText: window.ink
-                    palette.light: window.surface
-                    palette.midlight: window.surface
-                    ButtonGroup { id: contentChoices }
-                    MenuItem {
-                        text: "Everything"
-                        checkable: true
-                        ButtonGroup.group: contentChoices
-                        checked: window.contentView === text
-                        onTriggered: app.setting("contentView", text)
-                    }
-                    MenuItem {
-                        text: "Song details"
-                        checkable: true
-                        ButtonGroup.group: contentChoices
-                        checked: window.detailsOnly
-                        onTriggered: app.setting("contentView", text)
-                    }
-                    MenuItem {
-                        text: "Song name and lyrics"
-                        checkable: true
-                        ButtonGroup.group: contentChoices
-                        checked: window.contentView === text
-                        onTriggered: app.setting("contentView", text)
-                    }
-                    MenuSeparator {}
-                    MenuItem { text: "Compact"; onTriggered: window.mode("Compact") }
-                    MenuItem { text: "Overlay"; onTriggered: window.mode("Overlay") }
-                    MenuItem { text: "Full screen"; onTriggered: window.mode("Full screen") }
-                }
-            }
-            ToolButton { text: "Settings"; visible: !window.floating; onClicked: preferences.open() }
         }
 
         Item {
+            id: songBody
             Layout.fillWidth: true
             Layout.fillHeight: true
             Column {
@@ -427,7 +480,8 @@ ApplicationWindow {
             LyricPane {
                 id: lyrics
                 anchors.top: songHeader.visible ? songHeader.bottom : parent.top
-                anchors.topMargin: songHeader.visible ? 6 : 0
+                anchors.topMargin: songHeader.visible ? 6 : -topChromeInset
+                topChromeInset: topBlur.active && !songHeader.visible ? contentLayout.y + songBody.y : 0
                 anchors.bottom: parent.bottom
                 anchors.left: songPanel.visible && !window.detailsOnly ? songPanel.right : parent.left
                 anchors.leftMargin: songPanel.visible && !window.detailsOnly ? 42 : 0
@@ -447,7 +501,7 @@ ApplicationWindow {
                 anchors.centerIn: lyrics
                 width: Math.max(1, lyrics.width - 40)
                 spacing: 13
-                visible: !window.detailsOnly && !lyrics.visible && !window.showingAlbumVideo
+                visible: !window.detailsOnly && !lyrics.visible
                 Label {
                     width: parent.width
                     text: app.song.title ? (app.status || "Lyrics unavailable") :
